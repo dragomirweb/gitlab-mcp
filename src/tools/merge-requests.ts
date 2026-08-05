@@ -18,6 +18,7 @@ import {
   approveMrSchema,
   createMrDiscussionReplySchema,
   createMrNoteSchema,
+  getJobTraceSchema,
   getMergeRequestSchema,
   getMrChangesSinceSchema,
   getMrCommitsSchema,
@@ -25,6 +26,7 @@ import {
   getMrDiscussionsSchema,
   getMrFileContentSchema,
   getMrPipelinesSchema,
+  getPipelineJobsSchema,
   listMergeRequestsSchema,
   resolveMrThreadSchema,
   unapproveMrSchema,
@@ -170,6 +172,61 @@ export async function buildCommitSummary(
     estimated_merge_commits: estimatedMergeCommits,
     merge_method: mergeMethod,
   }
+}
+
+/** Strips ANSI escape sequences GitLab runners emit for coloured output. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escapes are control characters
+const ANSI_PATTERN = /\x1b\[[0-9;]*[A-Za-z]/g
+
+/**
+ * Trim a job trace to its last `tailLines` lines, stripping ANSI colour codes.
+ *
+ * Traces routinely run to megabytes and the failure is at the end, so returning
+ * the whole thing would swamp the agent's context for no gain.
+ */
+export function tailTrace(
+  trace: string,
+  tailLines: number,
+): {
+  trace: string
+  total_lines: number
+  returned_lines: number
+  truncated: boolean
+} {
+  const lines = trace.replace(ANSI_PATTERN, '').split('\n')
+  const returned = lines.slice(-tailLines)
+
+  return {
+    trace: returned.join('\n'),
+    total_lines: lines.length,
+    returned_lines: returned.length,
+    truncated: returned.length < lines.length,
+  }
+}
+
+/**
+ * Resolve a pipeline ID from an explicit value or the latest pipeline on an MR.
+ * Throws if neither is provided or the MR has no pipelines.
+ */
+export async function resolvePipelineId(
+  client: GitLabClient,
+  projectId: string,
+  pipelineId?: number,
+  mrIid?: number,
+): Promise<number> {
+  if (pipelineId !== undefined) return pipelineId
+
+  if (mrIid === undefined) {
+    throw new Error('Either pipeline_id or mr_iid must be provided')
+  }
+
+  const pipelines = await client.getMergeRequestPipelines(projectId, mrIid)
+  if (pipelines.length === 0) {
+    throw new Error(`No pipelines found for merge request !${mrIid}`)
+  }
+
+  // GitLab returns pipelines newest-first, but sort defensively.
+  return pipelines.reduce((latest, p) => (p.id > latest.id ? p : latest)).id
 }
 
 /**
@@ -517,6 +574,94 @@ export function registerMergeRequestTools(server: McpServer): void {
           {
             type: 'text' as const,
             text: JSON.stringify(pipelines, null, 2),
+          },
+        ],
+      }
+    },
+  )
+
+  // Get jobs in a pipeline
+  server.registerTool(
+    'get_pipeline_jobs',
+    {
+      title: 'Get Pipeline Jobs',
+      description:
+        'List the jobs in a CI/CD pipeline with their stage, status, duration, and failure reason. Pass mr_iid to use the merge request\'s latest pipeline, and scope="failed" to see only what broke.',
+      inputSchema: getPipelineJobsSchema,
+      annotations: {
+        readOnlyHint: true,
+        openWorldHint: true,
+      },
+    },
+    async ({ project_id, pipeline_id, mr_iid, scope }) => {
+      const pid = resolveProjectId(project_id)
+      const client = getGitLabClient()
+      const pipelineId = await resolvePipelineId(
+        client,
+        pid,
+        pipeline_id,
+        mr_iid,
+      )
+      const jobs = await client.getPipelineJobs(pid, pipelineId, scope)
+
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(
+              {
+                pipeline_id: pipelineId,
+                total_jobs: jobs.length,
+                // Project down to review-relevant fields — the raw job objects
+                // embed the full commit, pipeline, user, and artifact records.
+                jobs: jobs.map((job) => ({
+                  id: job.id,
+                  name: job.name,
+                  stage: job.stage,
+                  status: job.status,
+                  allow_failure: job.allow_failure,
+                  failure_reason: job.failure_reason,
+                  duration: job.duration,
+                  finished_at: job.finished_at,
+                  web_url: job.web_url,
+                })),
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      }
+    },
+  )
+
+  // Get a job's log output
+  server.registerTool(
+    'get_job_trace',
+    {
+      title: 'Get Job Trace',
+      description:
+        "Read a CI job's log output. Returns the last tail_lines lines with ANSI colour codes stripped — failures are almost always at the end of the log.",
+      inputSchema: getJobTraceSchema,
+      annotations: {
+        readOnlyHint: true,
+        openWorldHint: true,
+      },
+    },
+    async ({ project_id, job_id, tail_lines }) => {
+      const pid = resolveProjectId(project_id)
+      const client = getGitLabClient()
+      const raw = await client.getJobTrace(pid, job_id)
+
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(
+              { job_id, ...tailTrace(raw, tail_lines) },
+              null,
+              2,
+            ),
           },
         ],
       }
