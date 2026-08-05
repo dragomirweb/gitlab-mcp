@@ -10,6 +10,7 @@
  */
 
 import { z } from 'zod'
+import { REVIEW_CATEGORIES } from '../db/schema'
 
 // ---------------------------------------------------------------------------
 // Reusable field schemas
@@ -124,6 +125,64 @@ export const getMrDiscussionsSchema = MrLookupSchema
 export const getMrCommitsSchema = MrLookupSchema
 
 export const getMrPipelinesSchema = MrParamsSchema
+
+/**
+ * NOTE: `pipeline_id` and `mr_iid` are both optional at the schema level to keep
+ * this a ZodObject. The "at least one required" constraint is enforced in the
+ * get_pipeline_jobs handler.
+ */
+export const getPipelineJobsSchema = ProjectParamsSchema.extend({
+  pipeline_id: z.coerce
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Pipeline ID. Omit to use the latest pipeline on mr_iid.'),
+  mr_iid: mrIidSchema
+    .optional()
+    .describe(
+      'Merge request IID — resolves to its most recent pipeline (alternative to pipeline_id)',
+    ),
+  // Full set accepted by GitLab: https://docs.gitlab.com/api/jobs/#list-pipeline-jobs
+  scope: z
+    .enum([
+      'canceled',
+      'canceling',
+      'created',
+      'failed',
+      'manual',
+      'pending',
+      'preparing',
+      'running',
+      'scheduled',
+      'skipped',
+      'success',
+      'waiting_for_callback',
+      'waiting_for_resource',
+    ])
+    .optional()
+    .describe(
+      'Only return jobs with this status. Use "failed" to diagnose a red pipeline.',
+    ),
+})
+
+export const getJobTraceSchema = ProjectParamsSchema.extend({
+  job_id: z.coerce
+    .number()
+    .int()
+    .positive()
+    .describe('Job ID (from get_pipeline_jobs)'),
+  tail_lines: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(5000)
+    .optional()
+    .default(200)
+    .describe(
+      'Return only the last N lines. Failures are almost always at the end, and full traces can be megabytes.',
+    ),
+})
 
 export const getMrChangesSinceSchema = MrParamsSchema.extend({
   since_sha: z
@@ -308,6 +367,12 @@ export const addReviewCommentSchema = z.object({
     .optional()
     .default('comment')
     .describe('Type of comment'),
+  category: z
+    .enum(REVIEW_CATEGORIES)
+    .optional()
+    .describe(
+      'What kind of problem this is. Pick the closest match — these are aggregated per MR author, so recurring habits surface on their next review. Use "other" only when nothing fits.',
+    ),
   file_path: z
     .string()
     .optional()
