@@ -220,6 +220,20 @@ export interface GitLabPipeline {
   updated_at: string
 }
 
+/** Job from GET /projects/:id/pipelines/:pipeline_id/jobs */
+export interface GitLabJob {
+  id: number
+  name: string
+  stage: string
+  status: string
+  allow_failure: boolean
+  failure_reason?: string
+  started_at: string | null
+  finished_at: string | null
+  duration: number | null
+  web_url: string
+}
+
 /** Response from GET /projects/:id/repository/compare */
 export interface GitLabCompareResult {
   commit: GitLabCommit | null
