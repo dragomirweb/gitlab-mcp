@@ -68,6 +68,12 @@ Tool invocation logging is a monkey-patch of `server.registerTool` in
   what drives `has_new_commits` and `get_mr_changes_since`.
 - `enrichReviewItems()` is not read-only: it cross-references GitLab discussions and
   writes resolution status back to the local DB.
+- **`add_review_comment` requires `position`.** Without it GitLab posts an MR-level
+  discussion rather than an inline comment, and a posted note can only be removed with
+  `delete_merge_request_note`. `file_path`/`line_number` are local bookkeeping and do not
+  create a position, so `assertInlinePosition()` rejects the call before anything reaches
+  GitLab. `delete_merge_request_note` also drops the tracked item, so a retracted comment
+  stops counting toward author patterns — and it deletes locally only after GitLab confirms.
 - **Per-author patterns.** Sessions store the MR `author_username`; review items store a
   `category` from the closed `REVIEW_CATEGORIES` set. `start_review` runs
   `getAuthorPatterns()` — a GROUP BY over that author's *past* sessions — and returns

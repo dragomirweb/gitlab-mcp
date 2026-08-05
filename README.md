@@ -5,7 +5,7 @@
 
 An MCP (Model Context Protocol) server for AI-powered GitLab merge request code reviews.
 
-Provides 25 tools that give an AI agent everything it needs to perform thorough, structured code reviews: fetch MR details, read diffs and files, inspect CI jobs and logs, post inline comments and suggestions, manage labels, track review sessions with re-review intelligence, and approve/unapprove merge requests.
+Provides 26 tools that give an AI agent everything it needs to perform thorough, structured code reviews: fetch MR details, read diffs and files, inspect CI jobs and logs, post inline comments and suggestions, manage labels, track review sessions with re-review intelligence, and approve/unapprove merge requests.
 
 ## Prerequisites
 
@@ -170,7 +170,7 @@ Priority: explicit param > runtime setting > env var.
 
 ## Available Tools
 
-### Merge Request Tools (15)
+### Merge Request Tools (16)
 
 | Tool | Description |
 |---|---|
@@ -186,6 +186,7 @@ Priority: explicit param > runtime setting > env var.
 | `list_merge_requests` | List MRs with filtering (state, labels, scope, search) |
 | `create_merge_request_note` | Post a comment on an MR |
 | `create_mr_discussion_reply` | Reply to an existing discussion thread |
+| `delete_merge_request_note` | Delete a note — retract a mis-posted review comment and drop its tracked item |
 | `resolve_merge_request_thread` | Resolve or unresolve a discussion thread |
 | `approve_merge_request` | Approve an MR (with optional SHA safety check) |
 | `unapprove_merge_request` | Remove approval from an MR |
@@ -204,7 +205,7 @@ Priority: explicit param > runtime setting > env var.
 | Tool | Description |
 |---|---|
 | `start_review` | Start or resume an active review session; starts a fresh session with prior context after completed reviews |
-| `add_review_comment` | Add a comment or suggestion to the review (posts to GitLab inline, tagged with a `category`) |
+| `add_review_comment` | Add a comment or suggestion to the review (posts to GitLab inline, tagged with a `category`; requires a diff `position`) |
 | `get_review_status` | Get review progress with item details and resolution status |
 | `complete_review` | Finalize review: update status, post summary, set labels, approve, or request changes |
 
@@ -299,12 +300,12 @@ src/
   logger.ts             Structured logging (stderr JSON + MCP)
   tools/
     index.ts            Tool registry with auto-logging wrapper
-    merge-requests.ts   15 MR tools
+    merge-requests.ts   16 MR tools
     labels.ts           4 label tools
     reviews.ts          4 review session tools
     settings.ts         2 settings tools
   gitlab/
-    client.ts           REST client (24 methods, retry, pagination)
+    client.ts           REST client (25 methods, retry, pagination)
     auth.ts             PAT/OAuth token handling
     errors.ts           GitLabApiError with classification
     types.ts            GitLab API response types
