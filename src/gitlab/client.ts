@@ -16,13 +16,14 @@ import type {
   GitLabDeployment,
   GitLabDiff,
   GitLabDiscussion,
+  GitLabJob,
   GitLabLabel,
   GitLabMergeRequest,
   GitLabNote,
   GitLabPipeline,
   GitLabProject,
-  GitLabRequestChangesResult,
   GitLabRepositoryFile,
+  GitLabRequestChangesResult,
   ListMergeRequestsParams,
 } from './types'
 
@@ -66,6 +67,7 @@ export class GitLabClient {
     method: string,
     path: string,
     body?: unknown,
+    responseType: 'json' | 'text' = 'json',
   ): Promise<T> {
     const url = `${this.baseUrl}/api/v4${path}`
     const start = performance.now()
@@ -108,7 +110,10 @@ export class GitLabClient {
       statusCode: response.status,
       durationMs,
     })
-    return response.json() as Promise<T>
+    // Job traces are text/plain; every other endpoint returns JSON.
+    return (
+      responseType === 'text' ? response.text() : response.json()
+    ) as Promise<T>
   }
 
   /**
@@ -175,10 +180,11 @@ export class GitLabClient {
     path: string,
     body?: unknown,
     maxRetries = DEFAULT_MAX_RETRIES,
+    responseType: 'json' | 'text' = 'json',
   ): Promise<T> {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
-        return await this.request<T>(method, path, body)
+        return await this.request<T>(method, path, body, responseType)
       } catch (error) {
         const isLastAttempt = attempt === maxRetries
         if (
@@ -393,6 +399,36 @@ export class GitLabClient {
     )
   }
 
+  /**
+   * Jobs in a pipeline. `scope` narrows to a single job status
+   * (e.g. "failed") server-side, which is the common case when diagnosing
+   * a red pipeline.
+   */
+  async getPipelineJobs(
+    projectId: string,
+    pipelineId: number,
+    scope?: string,
+  ): Promise<GitLabJob[]> {
+    const query = scope ? `?scope[]=${encodeURIComponent(scope)}` : ''
+    return this.paginatedGet<GitLabJob>(
+      `/projects/${this.encodeProjectId(projectId)}/pipelines/${pipelineId}/jobs${query}`,
+    )
+  }
+
+  /**
+   * Raw log output for a job. Returns text/plain, not JSON — an unknown job
+   * or one whose artifacts have expired yields an empty string from GitLab.
+   */
+  async getJobTrace(projectId: string, jobId: number): Promise<string> {
+    return this.requestWithRetry<string>(
+      'GET',
+      `/projects/${this.encodeProjectId(projectId)}/jobs/${jobId}/trace`,
+      undefined,
+      DEFAULT_MAX_RETRIES,
+      'text',
+    )
+  }
+
   // Repository file endpoint
   async getRepositoryFile(
     projectId: string,
@@ -406,13 +442,21 @@ export class GitLabClient {
     )
   }
 
-  // Repository compare endpoint
+  /**
+   * Compare two commits.
+   *
+   * `straight=true` is deliberate. GitLab defaults to a merge-base comparison,
+   * which after a rebase or force-push reports the entire branch as changed —
+   * exactly the case where a re-reviewer needs to see only what moved since the
+   * SHA they last read. A direct comparison answers that; when `from` is still
+   * an ancestor of `to` the two are identical anyway.
+   */
   async compareCommits(
     projectId: string,
     from: string,
     to: string,
   ): Promise<GitLabCompareResult> {
-    const query = new URLSearchParams({ from, to })
+    const query = new URLSearchParams({ from, to, straight: 'true' })
     return this.requestWithRetry<GitLabCompareResult>(
       'GET',
       `/projects/${this.encodeProjectId(projectId)}/repository/compare?${query}`,
@@ -574,9 +618,13 @@ export class GitLabClient {
   }
 
   // Label endpoints
+  /**
+   * All labels in a project. Must be paginated — the endpoint returns only
+   * 20 labels per page by default, which would silently truncate the list
+   * a reviewing agent picks from.
+   */
   async getProjectLabels(projectId: string): Promise<GitLabLabel[]> {
-    return this.requestWithRetry<GitLabLabel[]>(
-      'GET',
+    return this.paginatedGet<GitLabLabel>(
       `/projects/${this.encodeProjectId(projectId)}/labels`,
     )
   }
