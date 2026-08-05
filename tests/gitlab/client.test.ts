@@ -745,6 +745,92 @@ describe('GitLabClient', () => {
     })
   })
 
+  describe('getPipelineJobs', () => {
+    test('builds correct paginated URL', async () => {
+      const client = createTestClient()
+      let capturedUrl = ''
+
+      mockFetchWith(async (url: string) => {
+        capturedUrl = url
+        return mockResponse([])
+      })
+
+      await client.getPipelineJobs('group/project', 77)
+      expect(capturedUrl).toContain(
+        '/projects/group%2Fproject/pipelines/77/jobs',
+      )
+      expect(capturedUrl).toContain('per_page=100')
+    })
+
+    test('passes scope through as a repeated query param', async () => {
+      const client = createTestClient()
+      let capturedUrl = ''
+
+      mockFetchWith(async (url: string) => {
+        capturedUrl = url
+        return mockResponse([])
+      })
+
+      await client.getPipelineJobs('p', 77, 'failed')
+      expect(capturedUrl).toContain('scope[]=failed')
+      // Scope must not clobber the pagination params appended after it
+      expect(capturedUrl).toContain('&per_page=100')
+    })
+
+    test('returns job objects', async () => {
+      const client = createTestClient()
+      mockFetchWith(async () =>
+        mockResponse([
+          { id: 5, name: 'lint', stage: 'test', status: 'failed' },
+        ]),
+      )
+
+      const jobs = await client.getPipelineJobs('p', 77)
+      expect(jobs).toHaveLength(1)
+      expect(jobs[0].name).toBe('lint')
+    })
+  })
+
+  describe('getJobTrace', () => {
+    test('requests the trace endpoint and returns raw text, not JSON', async () => {
+      const client = createTestClient()
+      let capturedUrl = ''
+      let jsonCalled = false
+
+      mockFetchWith(async (url: string) => {
+        capturedUrl = url
+        return {
+          ok: true,
+          status: 200,
+          json: () => {
+            jsonCalled = true
+            return Promise.resolve({})
+          },
+          text: () => Promise.resolve('$ npm test\nFAIL src/app.test.ts'),
+        } as unknown as Response
+      })
+
+      const trace = await client.getJobTrace('group/project', 5)
+
+      expect(capturedUrl).toBe(
+        'https://gitlab.example.com/api/v4/projects/group%2Fproject/jobs/5/trace',
+      )
+      expect(trace).toBe('$ npm test\nFAIL src/app.test.ts')
+      expect(jsonCalled).toBe(false)
+    })
+
+    test('surfaces API errors instead of returning an error body as a trace', async () => {
+      const client = createTestClient()
+      mockFetchWith(async () =>
+        mockResponse({ message: '404 Not found' }, 404, false),
+      )
+
+      await expect(client.getJobTrace('p', 999)).rejects.toBeInstanceOf(
+        GitLabApiError,
+      )
+    })
+  })
+
   describe('createMergeRequestDiscussionNote', () => {
     test('sends POST with correct URL and body', async () => {
       const client = createTestClient()
@@ -806,8 +892,10 @@ describe('GitLabClient', () => {
       })
 
       await client.compareCommits('group/project', 'sha-old', 'sha-new')
+      // straight=true: a merge-base compare would report the whole branch as
+      // changed after a rebase, defeating "what moved since I last reviewed"
       expect(capturedUrl).toBe(
-        'https://gitlab.example.com/api/v4/projects/group%2Fproject/repository/compare?from=sha-old&to=sha-new',
+        'https://gitlab.example.com/api/v4/projects/group%2Fproject/repository/compare?from=sha-old&to=sha-new&straight=true',
       )
     })
 
@@ -973,6 +1061,29 @@ describe('GitLabClient', () => {
 
       await client.getProjectLabels('12345')
       expect(capturedUrl).toContain('/projects/12345/')
+    })
+
+    test('paginates — the endpoint returns only 20 labels per page', async () => {
+      const client = createTestClient()
+      const pages: string[] = []
+      const label = (id: number) => ({ id, name: `label-${id}` })
+
+      mockFetchWith(async (url: string) => {
+        pages.push(url)
+        // Full first page forces a second request; short second page ends it
+        return mockResponse(
+          pages.length === 1
+            ? Array.from({ length: 100 }, (_, i) => label(i))
+            : [label(100)],
+        )
+      })
+
+      const labels = await client.getProjectLabels('p')
+
+      expect(labels).toHaveLength(101)
+      expect(pages).toHaveLength(2)
+      expect(pages[0]).toContain('per_page=100&page=1')
+      expect(pages[1]).toContain('page=2')
     })
   })
 
