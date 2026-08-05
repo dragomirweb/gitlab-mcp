@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { ReviewQueries } from '../../src/db/queries'
+import type { ReviewCategory } from '../../src/db/schema'
 import { createTestDb } from '../helpers'
 
 // ---------------------------------------------------------------------------
@@ -440,5 +441,94 @@ describe('Review Items', () => {
 
     const items = queries.getReviewItemsBySession(sessionId)
     expect(items).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Author Patterns
+// ---------------------------------------------------------------------------
+
+describe('getAuthorPatterns', () => {
+  let db: Database
+  let queries: ReviewQueries
+
+  beforeEach(() => {
+    ;({ db, queries } = createTestDb())
+  })
+
+  afterEach(() => {
+    db.close()
+  })
+
+  /** Create a session for `author` and file `categories` against it. */
+  function seedSession(
+    author: string,
+    mr_iid: number,
+    categories: (ReviewCategory | undefined)[],
+  ): number {
+    const session = queries.createSession({
+      mr_iid,
+      project_id: 'group/project',
+      source_branch: `feature-${mr_iid}`,
+      author_username: author,
+    })
+    for (const category of categories) {
+      queries.createReviewItem({
+        session_id: session.id,
+        type: 'comment',
+        category,
+        content: `finding: ${category ?? 'uncategorized'}`,
+      })
+    }
+    return session.id
+  }
+
+  test('aggregates a repeated category across merge requests', () => {
+    seedSession('alice', 1, ['unnecessary_comments', 'naming'])
+    seedSession('alice', 2, ['unnecessary_comments'])
+
+    const patterns = queries.getAuthorPatterns('alice')
+
+    expect(patterns).toHaveLength(1)
+    expect(patterns[0]!.category).toBe('unnecessary_comments')
+    expect(patterns[0]!.occurrences).toBe(2)
+    expect(patterns[0]!.merge_requests).toBe(2)
+    expect(patterns[0]!.unresolved).toBe(2)
+    expect(patterns[0]!.examples).toHaveLength(2)
+  })
+
+  test('ignores one-off findings and uncategorized items', () => {
+    seedSession('alice', 1, ['naming', undefined, undefined])
+
+    expect(queries.getAuthorPatterns('alice')).toEqual([])
+  })
+
+  test('does not attribute one author findings to another', () => {
+    seedSession('alice', 1, ['naming'])
+    seedSession('alice', 2, ['naming'])
+    seedSession('bob', 3, ['security'])
+
+    expect(queries.getAuthorPatterns('bob')).toEqual([])
+    expect(queries.getAuthorPatterns('alice')).toHaveLength(1)
+  })
+
+  test('excludes the in-flight session so a review never cites itself', () => {
+    seedSession('alice', 1, ['duplication'])
+    const current = seedSession('alice', 2, ['duplication'])
+
+    expect(queries.getAuthorPatterns('alice')).toHaveLength(1)
+    expect(
+      queries.getAuthorPatterns('alice', { excludeSessionId: current }),
+    ).toEqual([])
+  })
+
+  test('counts resolved findings but reports them separately', () => {
+    const session = seedSession('alice', 1, ['style', 'style'])
+    const [first] = queries.getReviewItemsBySession(session)
+    queries.markItemResolved(first!.id)
+
+    const [pattern] = queries.getAuthorPatterns('alice')
+    expect(pattern!.occurrences).toBe(2)
+    expect(pattern!.unresolved).toBe(1)
   })
 })
