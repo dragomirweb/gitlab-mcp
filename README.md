@@ -144,13 +144,29 @@ Note: OAuth tokens expire after 2 hours and require external refresh. For MCP se
 
 ### Default Project ID
 
-Most tools require a `project_id` parameter. You can skip passing it explicitly by configuring a default:
+A project ID is a single repository — either its numeric ID or its full path, such as
+`my-group/my-subgroup/my-project`. It is **not** a group or namespace: a monorepo and a
+backend service are separate projects with separate IDs.
+
+Most tools require a `project_id` parameter. You can skip passing it explicitly by
+configuring a default:
 
 1. **Environment variable:** Set `GITLAB_PROJECT_ID` in your `.env`
 2. **Runtime setting:** Call `set_setting(key: "default_project_id", value: "group/project")`
 3. **Explicit parameter:** Always wins when provided
 
 Priority: explicit param > runtime setting > env var.
+
+> **Only set a default if you review one project.** Merge request IIDs are per-project —
+> every project has its own `!1`, `!42`, and so on. If you review across projects and a
+> tool call omits `project_id`, the default silently resolves to the wrong project, and
+> an MR with that IID probably *exists* there. The call succeeds, a review session opens
+> on an unrelated merge request, and comments are posted to it — with no error at any
+> point, because every later call reuses the session's project.
+>
+> With no default configured, the same call fails immediately with an actionable message.
+> For multi-project review, leaving `GITLAB_PROJECT_ID` unset is the safer choice; agents
+> can read the project path straight out of an MR URL.
 
 ## Available Tools
 
