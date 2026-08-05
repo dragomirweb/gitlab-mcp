@@ -118,6 +118,36 @@ export function buildAuthorPatternBlock(
   }
 }
 
+/**
+ * Reject a review comment that has no GitLab diff position.
+ *
+ * Without `position`, GitLab creates a plain MR-level discussion rather than an
+ * inline one. That used to succeed silently, and a posted note cannot be
+ * deleted through the API without the note id, so the mistake was permanent and
+ * publicly visible. `file_path` and `line_number` are local bookkeeping and do
+ * not produce a position, which makes omitting `position` while passing them
+ * look correct right up until the comment lands in the wrong place.
+ */
+export function assertInlinePosition(
+  position: unknown,
+  filePath?: string,
+  lineNumber?: number,
+): void {
+  if (position) return
+
+  const suppliedLocalFields = filePath !== undefined || lineNumber !== undefined
+  throw new Error(
+    'add_review_comment requires `position` — without it the comment posts to the ' +
+      'MR conversation instead of the diff, and posted notes cannot be edited or moved.\n' +
+      (suppliedLocalFields
+        ? '`file_path` and `line_number` are recorded locally only; they do not create a diff position.\n'
+        : '') +
+      'Pass position: { base_sha, head_sha, start_sha, position_type: "text", new_path, ' +
+      "new_line } using the MR's diff_refs.\n" +
+      'For a deliberate MR-level note, use create_merge_request_note instead.',
+  )
+}
+
 function isActiveReviewSession(session: ReviewSession): boolean {
   return (
     session.status === 'in_progress' || session.status === 'pending_changes'
@@ -376,6 +406,7 @@ export function registerReviewTools(server: McpServer): void {
         throw new Error(`Review session ${session_id} not found`)
       }
       assertActiveReviewSession(session, 'add review comments')
+      assertInlinePosition(position, file_path, line_number)
 
       // Format content for suggestions
       const body = formatReviewBody(
