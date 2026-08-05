@@ -89,6 +89,30 @@ function resetMockClient() {
         },
       ]),
     ),
+    getPipelineJobs: mock(() =>
+      Promise.resolve([
+        {
+          id: 5,
+          name: 'lint',
+          stage: 'test',
+          status: 'failed',
+          allow_failure: false,
+          failure_reason: 'script_failure',
+          started_at: '2024-01-01T00:00:00Z',
+          finished_at: '2024-01-01T00:01:00Z',
+          duration: 60,
+          web_url: 'https://gitlab.example.com/jobs/5',
+          // Fields the handler must project away
+          commit: { id: 'head111', message: 'x'.repeat(500) },
+          pipeline: { id: 10 },
+        },
+      ]),
+    ),
+    getJobTrace: mock(() =>
+      Promise.resolve(
+        'setup\nrunning tests\nFAIL src/app.test.ts\nexit code 1',
+      ),
+    ),
     getRepositoryFile: mock(() =>
       Promise.resolve({
         file_path: 'src/app.ts',
@@ -170,7 +194,7 @@ describe('MR tool handlers', () => {
     closeDatabase()
   })
 
-  test('registerMergeRequestTools registers all 13 tools', () => {
+  test('registerMergeRequestTools registers all 15 tools', () => {
     const names = server.toolNames()
     expect(names).toContain('get_merge_request')
     expect(names).toContain('get_mr_diff')
@@ -179,13 +203,15 @@ describe('MR tool handlers', () => {
     expect(names).toContain('get_mr_changes_since')
     expect(names).toContain('get_mr_file_content')
     expect(names).toContain('get_mr_pipelines')
+    expect(names).toContain('get_pipeline_jobs')
+    expect(names).toContain('get_job_trace')
     expect(names).toContain('list_merge_requests')
     expect(names).toContain('resolve_merge_request_thread')
     expect(names).toContain('create_merge_request_note')
     expect(names).toContain('create_mr_discussion_reply')
     expect(names).toContain('approve_merge_request')
     expect(names).toContain('unapprove_merge_request')
-    expect(names).toHaveLength(13)
+    expect(names).toHaveLength(15)
   })
 
   // -----------------------------------------------------------------------
@@ -418,6 +444,68 @@ describe('MR tool handlers', () => {
       const parsed = JSON.parse(result.content[0].text)
       expect(parsed).toHaveLength(1)
       expect(parsed[0].status).toBe('success')
+    })
+  })
+
+  // -----------------------------------------------------------------------
+  // get_pipeline_jobs / get_job_trace
+  // -----------------------------------------------------------------------
+
+  describe('get_pipeline_jobs', () => {
+    test('projects jobs down to review-relevant fields', async () => {
+      const handler = server.getHandler('get_pipeline_jobs')
+      const result = await handler({ project_id: 'p', pipeline_id: 77 })
+
+      const parsed = JSON.parse(result.content[0].text)
+      expect(parsed.pipeline_id).toBe(77)
+      expect(parsed.total_jobs).toBe(1)
+      expect(parsed.jobs[0].name).toBe('lint')
+      expect(parsed.jobs[0].failure_reason).toBe('script_failure')
+      // The bulky embedded records must not reach the agent's context
+      expect(parsed.jobs[0].commit).toBeUndefined()
+      expect(parsed.jobs[0].pipeline).toBeUndefined()
+    })
+
+    test('falls back to the MR latest pipeline when pipeline_id is omitted', async () => {
+      const handler = server.getHandler('get_pipeline_jobs')
+      const result = await handler({ project_id: 'p', mr_iid: 42 })
+
+      const parsed = JSON.parse(result.content[0].text)
+      expect(parsed.pipeline_id).toBe(10)
+      expect(mockClient.getMergeRequestPipelines).toHaveBeenCalled()
+    })
+
+    test('passes scope through to the client', async () => {
+      const handler = server.getHandler('get_pipeline_jobs')
+      await handler({ project_id: 'p', pipeline_id: 77, scope: 'failed' })
+
+      expect(mockClient.getPipelineJobs).toHaveBeenCalledWith('p', 77, 'failed')
+    })
+
+    test('throws when neither pipeline_id nor mr_iid is provided', async () => {
+      const handler = server.getHandler('get_pipeline_jobs')
+
+      await expect(handler({ project_id: 'p' })).rejects.toThrow(
+        'Either pipeline_id or mr_iid must be provided',
+      )
+    })
+  })
+
+  describe('get_job_trace', () => {
+    test('returns the tail of the trace with line counts', async () => {
+      const handler = server.getHandler('get_job_trace')
+      const result = await handler({
+        project_id: 'p',
+        job_id: 5,
+        tail_lines: 2,
+      })
+
+      const parsed = JSON.parse(result.content[0].text)
+      expect(parsed.job_id).toBe(5)
+      expect(parsed.trace).toBe('FAIL src/app.test.ts\nexit code 1')
+      expect(parsed.total_lines).toBe(4)
+      expect(parsed.returned_lines).toBe(2)
+      expect(parsed.truncated).toBe(true)
     })
   })
 
