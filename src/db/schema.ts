@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS review_sessions (
   mr_iid INTEGER NOT NULL,
   project_id TEXT NOT NULL,
   source_branch TEXT NOT NULL,
+  author_username TEXT,
   status TEXT NOT NULL DEFAULT 'in_progress',
   head_sha TEXT,
   previous_head_sha TEXT,
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS review_sessions (
 -- Index for looking up sessions by MR or branch
 CREATE INDEX IF NOT EXISTS idx_sessions_mr ON review_sessions(project_id, mr_iid);
 CREATE INDEX IF NOT EXISTS idx_sessions_branch ON review_sessions(project_id, source_branch);
+CREATE INDEX IF NOT EXISTS idx_sessions_author ON review_sessions(author_username);
 
 -- Review items - comments/suggestions we posted during a review
 CREATE TABLE IF NOT EXISTS review_items (
@@ -36,6 +38,7 @@ CREATE TABLE IF NOT EXISTS review_items (
   gitlab_note_id INTEGER,
   discussion_id TEXT,
   type TEXT NOT NULL DEFAULT 'comment',
+  category TEXT,
   file_path TEXT,
   line_number INTEGER,
   content TEXT NOT NULL,
@@ -57,6 +60,41 @@ export type ReviewStatus =
   | 'closed'
 export type ReviewItemType = 'comment' | 'suggestion'
 
+/**
+ * Fixed vocabulary for review findings.
+ *
+ * Deliberately a closed set: per-author pattern detection is a GROUP BY over
+ * this column, and free-form labels ("noisy comments" vs "over-commenting")
+ * would never aggregate.
+ */
+export const REVIEW_CATEGORIES = [
+  'unnecessary_comments',
+  'naming',
+  'error_handling',
+  'test_coverage',
+  'duplication',
+  'complexity',
+  'type_safety',
+  'security',
+  'performance',
+  'style',
+  'api_contract',
+  'dead_code',
+  'other',
+] as const
+
+export type ReviewCategory = (typeof REVIEW_CATEGORIES)[number]
+
+/** Recurring finding for one MR author, aggregated across all past reviews. */
+export interface AuthorPattern {
+  category: ReviewCategory
+  occurrences: number
+  unresolved: number
+  merge_requests: number
+  last_seen: string
+  examples: string[]
+}
+
 export interface Setting {
   id: number
   key: string
@@ -70,6 +108,7 @@ export interface ReviewSession {
   mr_iid: number
   project_id: string
   source_branch: string
+  author_username: string | null
   status: ReviewStatus
   head_sha: string | null
   previous_head_sha: string | null
@@ -83,6 +122,7 @@ export interface ReviewItem {
   gitlab_note_id: number | null
   discussion_id: string | null
   type: ReviewItemType
+  category: ReviewCategory | null
   file_path: string | null
   line_number: number | null
   content: string
