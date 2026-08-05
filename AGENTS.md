@@ -107,7 +107,9 @@ Runtime notes:
 
 ## Database Guidance
 
-The default SQLite file is `gitlab-mcp.db`, which is ignored by git. Tests should
+The default SQLite file is `gitlab-mcp.db` at the repo root, resolved from
+`import.meta.dir` so MCP clients spawned from another working directory share one
+database. `GITLAB_MCP_DB_PATH` overrides it. The file is ignored by git. Tests should
 prefer in-memory databases or the existing database singleton lifecycle helpers.
 Call `closeDatabase()` in tests that initialize the singleton.
 
@@ -118,6 +120,11 @@ local review databases when changing schema.
 Review sessions track both `head_sha` and `previous_head_sha` for re-review
 intelligence. Be careful not to reset those fields accidentally when updating
 review workflow behavior.
+
+Sessions also store `author_username` and review items store `category`, which together
+power per-author pattern detection in `start_review`. `REVIEW_CATEGORIES` in
+`src/db/schema.ts` is a closed set because the feature is a GROUP BY on that column —
+adding a category is fine, switching to free-form strings breaks aggregation.
 
 ## Testing Guidance
 
