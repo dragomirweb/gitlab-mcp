@@ -5,12 +5,14 @@ import {
   completeReviewSchema,
   createMrDiscussionReplySchema,
   createMrNoteSchema,
+  getJobTraceSchema,
   getMergeRequestSchema,
   getMrChangesSinceSchema,
   getMrCommitsSchema,
   getMrDiffSchema,
   getMrFileContentSchema,
   getMrPipelinesSchema,
+  getPipelineJobsSchema,
   getReviewStatusSchema,
   getSettingSchema,
   listMergeRequestsSchema,
@@ -649,5 +651,76 @@ describe('setSettingSchema', () => {
 
   test('rejects missing value', () => {
     expect(() => setSettingSchema.parse({ key: 'k' })).toThrow()
+  })
+})
+
+describe('getPipelineJobsSchema', () => {
+  test('accepts pipeline_id alone', () => {
+    const result = getPipelineJobsSchema.parse({
+      project_id: 'p',
+      pipeline_id: '77',
+    })
+    expect(result.pipeline_id).toBe(77)
+    expect(result.mr_iid).toBeUndefined()
+  })
+
+  test('accepts mr_iid alone — the either/or is enforced in the handler', () => {
+    const result = getPipelineJobsSchema.parse({ project_id: 'p', mr_iid: 42 })
+    expect(result.mr_iid).toBe(42)
+  })
+
+  test('accepts every scope GitLab documents', () => {
+    for (const scope of [
+      'canceled',
+      'canceling',
+      'created',
+      'failed',
+      'manual',
+      'pending',
+      'preparing',
+      'running',
+      'scheduled',
+      'skipped',
+      'success',
+      'waiting_for_callback',
+      'waiting_for_resource',
+    ] as const) {
+      expect(
+        getPipelineJobsSchema.parse({ project_id: 'p', pipeline_id: 1, scope })
+          .scope,
+      ).toBe(scope)
+    }
+  })
+
+  test('rejects an unknown scope', () => {
+    expect(() =>
+      getPipelineJobsSchema.parse({
+        project_id: 'p',
+        pipeline_id: 1,
+        scope: 'exploded',
+      }),
+    ).toThrow()
+  })
+})
+
+describe('getJobTraceSchema', () => {
+  test('defaults tail_lines to 200 and coerces string job ids', () => {
+    const result = getJobTraceSchema.parse({ project_id: 'p', job_id: '5' })
+    expect(result.job_id).toBe(5)
+    expect(result.tail_lines).toBe(200)
+  })
+
+  test('caps tail_lines so a huge trace cannot be requested whole', () => {
+    expect(() =>
+      getJobTraceSchema.parse({
+        project_id: 'p',
+        job_id: 5,
+        tail_lines: 50000,
+      }),
+    ).toThrow()
+  })
+
+  test('rejects missing job_id', () => {
+    expect(() => getJobTraceSchema.parse({ project_id: 'p' })).toThrow()
   })
 })
