@@ -5,7 +5,7 @@
 
 An MCP (Model Context Protocol) server for AI-powered GitLab merge request code reviews.
 
-Provides 23 tools that give an AI agent everything it needs to perform thorough, structured code reviews: fetch MR details, read diffs and files, post inline comments and suggestions, manage labels, track review sessions with re-review intelligence, and approve/unapprove merge requests.
+Provides 25 tools that give an AI agent everything it needs to perform thorough, structured code reviews: fetch MR details, read diffs and files, inspect CI jobs and logs, post inline comments and suggestions, manage labels, track review sessions with re-review intelligence, and approve/unapprove merge requests.
 
 ## Prerequisites
 
@@ -111,6 +111,7 @@ Both clients need these environment variables to be available:
 | `GITLAB_BASE_URL` | No | GitLab instance URL (defaults to `https://gitlab.com`) |
 | `GITLAB_PROJECT_ID` | No | Default project ID or path (e.g., `my-group/my-project`) |
 | `LOG_LEVEL` | No | Minimum log level: `debug`, `info`, `warning`, `error` (default: `info`) |
+| `GITLAB_MCP_DB_PATH` | No | SQLite file path (defaults to `gitlab-mcp.db` in this repo, not the client's working directory) |
 
 \* One of `GITLAB_PAT` or `GITLAB_OAUTH_TOKEN` is required.
 
@@ -153,7 +154,7 @@ Priority: explicit param > runtime setting > env var.
 
 ## Available Tools
 
-### Merge Request Tools (13)
+### Merge Request Tools (15)
 
 | Tool | Description |
 |---|---|
@@ -163,6 +164,8 @@ Priority: explicit param > runtime setting > env var.
 | `get_mr_commits` | List commits in an MR |
 | `get_mr_file_content` | Read a file from the MR branch (base64 decoded) |
 | `get_mr_pipelines` | Get CI/CD pipeline status for an MR |
+| `get_pipeline_jobs` | List jobs in a pipeline with stage, status, and failure reason (`scope="failed"` to isolate breakage) |
+| `get_job_trace` | Read a job's log output — last N lines, ANSI stripped |
 | `get_mr_changes_since` | Diff changes since a previous review SHA |
 | `list_merge_requests` | List MRs with filtering (state, labels, scope, search) |
 | `create_merge_request_note` | Post a comment on an MR |
@@ -185,7 +188,7 @@ Priority: explicit param > runtime setting > env var.
 | Tool | Description |
 |---|---|
 | `start_review` | Start or resume an active review session; starts a fresh session with prior context after completed reviews |
-| `add_review_comment` | Add a comment or suggestion to the review (posts to GitLab inline) |
+| `add_review_comment` | Add a comment or suggestion to the review (posts to GitLab inline, tagged with a `category`) |
 | `get_review_status` | Get review progress with item details and resolution status |
 | `complete_review` | Finalize review: update status, post summary, set labels, approve, or request changes |
 
@@ -213,6 +216,27 @@ On re-review, `start_review` automatically detects review history and provides:
 - Resolution status of prior comments
 - Whether new commits have been pushed since last review
 - A diff of changes since the last review via `get_mr_changes_since`
+
+### Per-author patterns
+
+Every comment posted with `add_review_comment` can carry a `category`
+(`unnecessary_comments`, `naming`, `error_handling`, `test_coverage`, `duplication`,
+`complexity`, `type_safety`, `security`, `performance`, `style`, `api_contract`,
+`dead_code`, `other`). Sessions record the MR author, so `start_review` can report what
+that author repeatedly gets flagged for:
+
+```json
+"author": "emart",
+"hint": "emart has recurring findings in past reviews: unnecessary_comments (3x across 3 MRs). Pay extra attention to these areas.",
+"author_patterns": [
+  { "category": "unnecessary_comments", "occurrences": 3, "unresolved": 3,
+    "merge_requests": 3, "last_seen": "...", "examples": ["..."] }
+]
+```
+
+A category must appear at least twice, in a session other than the one being reviewed,
+before it counts as a pattern. This builds up automatically as you review — nothing to
+maintain by hand.
 
 Completed sessions (`approved`, `requested_changes`, or `closed`) are treated as
 historical context, not writable sessions. If no active session exists,
@@ -259,12 +283,12 @@ src/
   logger.ts             Structured logging (stderr JSON + MCP)
   tools/
     index.ts            Tool registry with auto-logging wrapper
-    merge-requests.ts   13 MR tools
+    merge-requests.ts   15 MR tools
     labels.ts           4 label tools
     reviews.ts          4 review session tools
     settings.ts         2 settings tools
   gitlab/
-    client.ts           REST client (22 methods, retry, pagination)
+    client.ts           REST client (24 methods, retry, pagination)
     auth.ts             PAT/OAuth token handling
     errors.ts           GitLabApiError with classification
     types.ts            GitLab API response types
