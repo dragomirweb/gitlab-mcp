@@ -269,6 +269,16 @@ export const createMrNoteSchema = MrParamsSchema.extend({
   body: z.string().min(1).describe('The content of the note/comment'),
 })
 
+export const deleteMrNoteSchema = MrParamsSchema.extend({
+  note_id: z.coerce
+    .number()
+    .int()
+    .positive()
+    .describe(
+      'Note ID to delete. For a review comment, this is the gitlab_note_id returned by add_review_comment; otherwise read it from get_mr_discussions.',
+    ),
+})
+
 export const createMrDiscussionReplySchema = MrParamsSchema.extend({
   discussion_id: z.string().min(1).describe('Discussion thread ID to reply to'),
   body: z.string().min(1).describe('Reply body (supports GitLab markdown)'),
@@ -377,7 +387,7 @@ export const addReviewCommentSchema = z.object({
     .string()
     .optional()
     .describe(
-      'File path for inline comments (used when position is not provided)',
+      'Local bookkeeping only — recorded against the review item and used to format suggestions. This does NOT place the comment inline; only `position` does.',
     ),
   line_number: z.coerce
     .number()
@@ -385,10 +395,10 @@ export const addReviewCommentSchema = z.object({
     .positive()
     .optional()
     .describe(
-      'Line number for inline comments (used when position is not provided)',
+      'Local bookkeeping only — recorded against the review item. This does NOT place the comment inline; only `position` does.',
     ),
   position: DiffPositionSchema.optional().describe(
-    'Diff position for precise inline code comments. When provided, creates a comment on a specific line in the diff.',
+    'Required in practice: the GitLab diff position that places this comment on a line. Omitting it posts to the MR conversation instead, which the handler rejects. Use create_merge_request_note for a deliberate MR-level note.',
   ),
 })
 
