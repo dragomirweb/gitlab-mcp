@@ -29,10 +29,16 @@ export function resolveProjectId(explicitId?: string): string {
   const envId = process.env.GITLAB_PROJECT_ID
   if (envId) return envId
 
-  // 4. No default configured — fail with actionable message
+  // 4. No default configured — fail with an actionable message.
+  //    Leads with the correct fix rather than with the defaults: MR IIDs are
+  //    per-project, so a default that does not match the MR under review
+  //    usually resolves to a real but unrelated merge request instead of
+  //    failing. Recommending one here is what invites that.
   throw new Error(
-    'project_id is required. Provide it directly, or set a default via:\n' +
-      '  \u2022 set_setting(key: "default_project_id", value: "group/project")\n' +
-      '  \u2022 GITLAB_PROJECT_ID environment variable',
+    'project_id is required. Pass the full project path, such as ' +
+      '"group/subgroup/project" \u2014 it is the part of a merge request URL ' +
+      'before "/-/merge_requests/".\n' +
+      'Configuring a default (GITLAB_PROJECT_ID, or the "default_project_id" ' +
+      'setting) is only safe when every review targets the same project.',
   )
 }
