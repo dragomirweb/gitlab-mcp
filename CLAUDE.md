@@ -20,6 +20,11 @@ bun test tests/db                              # one directory
 
 Every tool call goes: MCP stdio → Zod schema in `src/schemas/index.ts` → handler in
 `src/tools/*.ts` → `resolveProjectId()` → `getGitLabClient()` → GitLab REST.
+
+`resolveProjectId()` falls back explicit → `default_project_id` setting → `GITLAB_PROJECT_ID`.
+Don't treat a configured default as a safety net: MR IIDs are per-project, so a call that
+omits `project_id` resolves against the default and usually finds a real, unrelated MR
+there. Failing loudly with no default beats resolving to the wrong project.
 Review-session tools additionally read/write SQLite via `getQueries()`.
 
 Handlers return `{ content: [{ type: 'text', text: JSON.stringify(x, null, 2) }] }` —
