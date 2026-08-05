@@ -12,7 +12,9 @@ import {
   buildCommitSummary,
   buildDeploymentSummary,
   resolveMrIid,
+  resolvePipelineId,
   safeEnrich,
+  tailTrace,
 } from '../../src/tools/merge-requests'
 
 // ---------------------------------------------------------------------------
@@ -491,5 +493,86 @@ describe('buildDeploymentSummary', () => {
     const summary = await buildDeploymentSummary(client, 'p', 'sha123')
     expect(summary.total_count).toBe(0)
     expect(summary.records).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// tailTrace
+// ---------------------------------------------------------------------------
+
+describe('tailTrace', () => {
+  test('returns the whole trace when it is shorter than the tail', () => {
+    const result = tailTrace('line 1\nline 2', 200)
+
+    expect(result.trace).toBe('line 1\nline 2')
+    expect(result.total_lines).toBe(2)
+    expect(result.returned_lines).toBe(2)
+    expect(result.truncated).toBe(false)
+  })
+
+  test('keeps the last N lines, where the failure lives', () => {
+    const trace = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`).join(
+      '\n',
+    )
+
+    const result = tailTrace(trace, 3)
+
+    expect(result.trace).toBe('line 498\nline 499\nline 500')
+    expect(result.total_lines).toBe(500)
+    expect(result.returned_lines).toBe(3)
+    expect(result.truncated).toBe(true)
+  })
+
+  test('strips ANSI colour codes but keeps bracketed log text', () => {
+    const result = tailTrace(
+      '\x1b[31;1mERROR\x1b[0;m expected [200 OK] got [500]',
+      200,
+    )
+
+    expect(result.trace).toBe('ERROR expected [200 OK] got [500]')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// resolvePipelineId
+// ---------------------------------------------------------------------------
+
+describe('resolvePipelineId', () => {
+  const pipeline = (id: number) => ({ id }) as never
+
+  test('returns an explicit pipeline_id without an API call', async () => {
+    const getMergeRequestPipelines = mock(async () => [])
+    const client = mockClient({ getMergeRequestPipelines } as never)
+
+    expect(await resolvePipelineId(client, 'g/p', 42, 7)).toBe(42)
+    expect(getMergeRequestPipelines).not.toHaveBeenCalled()
+  })
+
+  test('falls back to the newest pipeline on the MR', async () => {
+    const client = mockClient({
+      getMergeRequestPipelines: mock(async () => [
+        pipeline(10),
+        pipeline(30),
+        pipeline(20),
+      ]),
+    } as never)
+
+    expect(await resolvePipelineId(client, 'g/p', undefined, 7)).toBe(30)
+  })
+
+  test('throws when neither pipeline_id nor mr_iid is given', async () => {
+    await expect(
+      resolvePipelineId(mockClient(), 'g/p', undefined, undefined),
+    ).rejects.toThrow('Either pipeline_id or mr_iid must be provided')
+  })
+
+  test('throws when the MR has no pipelines', async () => {
+    const client = mockClient({
+      getMergeRequestPipelines: mock(async () => []),
+    } as never)
+
+    await expect(
+      resolvePipelineId(client, 'g/p', undefined, 7),
+    ).rejects.toThrow('No pipelines found for merge request !7')
   })
 })
