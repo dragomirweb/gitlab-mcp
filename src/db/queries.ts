@@ -252,6 +252,19 @@ export class ReviewQueries {
     }))
   }
 
+  /**
+   * Drop the tracked review item for a deleted GitLab note.
+   *
+   * Without this, a retracted comment keeps inflating the author's category
+   * counts and keeps showing up in get_review_status as an open finding.
+   * Returns the number of rows removed.
+   */
+  deleteReviewItemByNoteId(gitlab_note_id: number): number {
+    return this.db.run('DELETE FROM review_items WHERE gitlab_note_id = ?', [
+      gitlab_note_id,
+    ]).changes
+  }
+
   updateItemGitLabIds(
     id: number,
     gitlab_note_id: number,

@@ -18,6 +18,7 @@ import {
   approveMrSchema,
   createMrDiscussionReplySchema,
   createMrNoteSchema,
+  deleteMrNoteSchema,
   getJobTraceSchema,
   getMergeRequestSchema,
   getMrChangesSinceSchema,
@@ -659,6 +660,51 @@ export function registerMergeRequestTools(server: McpServer): void {
             type: 'text' as const,
             text: JSON.stringify(
               { job_id, ...tailTrace(raw, tail_lines) },
+              null,
+              2,
+            ),
+          },
+        ],
+      }
+    },
+  )
+
+  // Delete a note (retract a mis-posted comment)
+  server.registerTool(
+    'delete_merge_request_note',
+    {
+      title: 'Delete Merge Request Note',
+      description:
+        "Delete a note from a merge request. Use this to retract a review comment that posted to the MR conversation instead of the diff, or landed on the wrong line — deleting and re-posting is cleaner than leaving a wrong comment with a correction underneath. Also removes the tracked review item so it stops counting toward the author's patterns.",
+      inputSchema: deleteMrNoteSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    },
+    async ({ project_id, mr_iid, note_id }) => {
+      const pid = resolveProjectId(project_id)
+      const client = getGitLabClient()
+
+      await client.deleteMergeRequestNote(pid, mr_iid, note_id)
+
+      // Drop local tracking only after GitLab confirms the delete, so a failed
+      // request never leaves the review item out of sync with the MR.
+      const removedItems = getQueries().deleteReviewItemByNoteId(note_id)
+
+      return {
+        content: [
+          {
+            type: 'text' as const,
+            text: JSON.stringify(
+              {
+                success: true,
+                note_id,
+                mr_iid,
+                removed_review_items: removedItems,
+              },
               null,
               2,
             ),

@@ -586,6 +586,28 @@ export class GitLabClient {
     return result
   }
 
+  /**
+   * Delete a note from a merge request.
+   *
+   * Retracts a mis-posted review comment — a comment that landed in the MR
+   * conversation instead of the diff, or on the wrong line. GitLab answers 204
+   * with an empty body, so this reads the response as text; `response.json()`
+   * would throw on the empty payload.
+   */
+  async deleteMergeRequestNote(
+    projectId: string,
+    mrIid: number,
+    noteId: number,
+  ): Promise<void> {
+    await this.requestWithRetry<string>(
+      'DELETE',
+      `/projects/${this.encodeProjectId(projectId)}/merge_requests/${mrIid}/notes/${noteId}`,
+      undefined,
+      DEFAULT_MAX_RETRIES,
+      'text',
+    )
+  }
+
   // Discussion management endpoints
 
   async resolveMergeRequestThread(
