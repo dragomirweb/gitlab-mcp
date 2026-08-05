@@ -3,8 +3,19 @@
  */
 
 import { Database } from 'bun:sqlite'
+import { join } from 'node:path'
 import { ReviewQueries } from './queries'
 import { SCHEMA } from './schema'
+
+/**
+ * Default database location: the repo root, next to the source files.
+ *
+ * MCP clients spawn this server with their own working directory, so a
+ * relative path would scatter a new database into every project the agent
+ * is invoked from. Anchor to this module's location instead.
+ */
+export const DEFAULT_DB_PATH =
+  process.env.GITLAB_MCP_DB_PATH || join(import.meta.dir, '../../gitlab-mcp.db')
 
 /**
  * Run safe ALTER TABLE migrations for existing databases.
@@ -15,6 +26,9 @@ function runMigrations(db: Database): void {
   const migrations = [
     'ALTER TABLE review_sessions ADD COLUMN head_sha TEXT',
     'ALTER TABLE review_sessions ADD COLUMN previous_head_sha TEXT',
+    'ALTER TABLE review_sessions ADD COLUMN author_username TEXT',
+    'ALTER TABLE review_items ADD COLUMN category TEXT',
+    'CREATE INDEX IF NOT EXISTS idx_sessions_author ON review_sessions(author_username)',
   ]
 
   for (const sql of migrations) {
@@ -29,7 +43,7 @@ function runMigrations(db: Database): void {
 let db: Database | null = null
 let queries: ReviewQueries | null = null
 
-export function initDatabase(dbPath: string = 'gitlab-mcp.db'): Database {
+export function initDatabase(dbPath: string = DEFAULT_DB_PATH): Database {
   if (db) {
     return db
   }
