@@ -86,12 +86,28 @@ describe('resolveProjectId', () => {
     expect(() => resolveProjectId(undefined)).toThrow('project_id is required')
   })
 
-  test('throws with actionable message mentioning set_setting', () => {
-    expect(() => resolveProjectId()).toThrow('set_setting')
+  test('leads with passing the path, not with configuring a default', () => {
+    let message = ''
+    try {
+      resolveProjectId()
+    } catch (error) {
+      message = (error as Error).message
+    }
+
+    // Passing the path must come first — recommending a default is what
+    // causes cross-project misresolution.
+    expect(message.indexOf('full project path')).toBeLessThan(
+      message.indexOf('GITLAB_PROJECT_ID'),
+    )
+    expect(message).toContain('/-/merge_requests/')
   })
 
-  test('throws with actionable message mentioning GITLAB_PROJECT_ID', () => {
+  test('qualifies the default as single-project only', () => {
     expect(() => resolveProjectId()).toThrow('GITLAB_PROJECT_ID')
+    expect(() => resolveProjectId()).toThrow('default_project_id')
+    expect(() => resolveProjectId()).toThrow(
+      'only safe when every review targets the same project',
+    )
   })
 
   // -------------------------------------------------------------------------
