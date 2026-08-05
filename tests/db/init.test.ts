@@ -5,8 +5,10 @@
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
+import { isAbsolute, join } from 'node:path'
 import {
   closeDatabase,
+  DEFAULT_DB_PATH,
   getDatabase,
   getQueries,
   initDatabase,
@@ -18,6 +20,15 @@ import {
 
 afterEach(() => {
   closeDatabase()
+})
+
+describe('DEFAULT_DB_PATH', () => {
+  test('is anchored to the repo root, not the working directory', () => {
+    // MCP clients spawn the server from arbitrary cwds; the default path must
+    // not depend on where the agent was invoked.
+    expect(isAbsolute(DEFAULT_DB_PATH)).toBe(true)
+    expect(DEFAULT_DB_PATH).toBe(join(import.meta.dir, '../../gitlab-mcp.db'))
+  })
 })
 
 describe('initDatabase', () => {
