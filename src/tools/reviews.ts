@@ -5,7 +5,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { ReviewQueries } from '../db'
 import { getQueries } from '../db'
-import type { ReviewItem, ReviewSession } from '../db/schema'
+import type { AuthorPattern, ReviewItem, ReviewSession } from '../db/schema'
 import type { GitLabClient } from '../gitlab/client'
 import { getGitLabClient } from '../gitlab/client'
 import {
@@ -83,6 +83,39 @@ export interface ReviewStatusSummary {
   resolved_items: number
   unresolved_items: number
   all_resolved: boolean
+}
+
+/**
+ * Recurring findings for this MR's author, plus a one-line heads-up to put in
+ * front of the reviewing agent. Returns an empty patterns list for a first-time
+ * author or one with no repeated category.
+ */
+export function buildAuthorPatternBlock(
+  queries: ReviewQueries,
+  authorUsername: string | null | undefined,
+  excludeSessionId: number,
+): { author: string | null; author_patterns: AuthorPattern[]; hint?: string } {
+  if (!authorUsername) return { author: null, author_patterns: [] }
+
+  const patterns = queries.getAuthorPatterns(authorUsername, {
+    excludeSessionId,
+  })
+  if (patterns.length === 0) {
+    return { author: authorUsername, author_patterns: [] }
+  }
+
+  const top = patterns
+    .slice(0, 3)
+    .map(
+      (p) => `${p.category} (${p.occurrences}x across ${p.merge_requests} MRs)`,
+    )
+    .join(', ')
+
+  return {
+    author: authorUsername,
+    author_patterns: patterns,
+    hint: `${authorUsername} has recurring findings in past reviews: ${top}. Pay extra attention to these areas.`,
+  }
 }
 
 function isActiveReviewSession(session: ReviewSession): boolean {
@@ -189,6 +222,7 @@ export function registerReviewTools(server: McpServer): void {
       // Always fetch MR to get the current HEAD SHA
       const mr = await client.getMergeRequest(pid, mr_iid)
       const currentHeadSha = mr.diff_refs?.head_sha ?? null
+      const authorUsername = mr.author?.username ?? null
 
       // Active sessions are writable and can be resumed directly.
       const existingSession = queries.getActiveSessionByMR(pid, mr_iid)
@@ -197,6 +231,11 @@ export function registerReviewTools(server: McpServer): void {
         // Update the session's head SHA (moves old to previous_head_sha)
         if (currentHeadSha) {
           queries.updateSessionHeadSha(existingSession.id, currentHeadSha)
+        }
+
+        // Backfill the author on sessions created before it was tracked
+        if (authorUsername) {
+          queries.setSessionAuthor(existingSession.id, authorUsername)
         }
 
         // Re-fetch session to get updated SHA fields
@@ -218,6 +257,11 @@ export function registerReviewTools(server: McpServer): void {
                   session: updatedSession,
                   is_rereview: true,
                   has_new_commits: hasNewCommits,
+                  ...buildAuthorPatternBlock(
+                    queries,
+                    authorUsername,
+                    updatedSession.id,
+                  ),
                   ...status,
                   message: `Existing review session found. ${status.resolved_items} of ${status.total_items} issues resolved, ${status.unresolved_items} still open.${hasNewCommits ? ' New commits detected since last review.' : ''}`,
                 },
@@ -236,9 +280,16 @@ export function registerReviewTools(server: McpServer): void {
         mr_iid,
         project_id: pid,
         source_branch: mr.source_branch,
+        author_username: authorUsername ?? undefined,
         head_sha: currentHeadSha ?? undefined,
         previous_head_sha: previousSession?.head_sha ?? undefined,
       })
+
+      const authorBlock = buildAuthorPatternBlock(
+        queries,
+        authorUsername,
+        session.id,
+      )
 
       if (previousSession) {
         const previousReview = await enrichReviewItems(
@@ -260,6 +311,7 @@ export function registerReviewTools(server: McpServer): void {
                   session,
                   previous_session: previousSession,
                   previous_review: previousReview,
+                  ...authorBlock,
                   is_rereview: true,
                   resumed_existing_session: false,
                   has_new_commits: hasNewCommits,
@@ -280,6 +332,7 @@ export function registerReviewTools(server: McpServer): void {
             text: JSON.stringify(
               {
                 session,
+                ...authorBlock,
                 is_rereview: false,
                 message: 'New review session started.',
               },
@@ -305,7 +358,15 @@ export function registerReviewTools(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async ({ session_id, content, type, file_path, line_number, position }) => {
+    async ({
+      session_id,
+      content,
+      type,
+      category,
+      file_path,
+      line_number,
+      position,
+    }) => {
       const queries = getQueries()
       const client = getGitLabClient()
 
@@ -347,6 +408,7 @@ export function registerReviewTools(server: McpServer): void {
         gitlab_note_id: discussion.notes[0]?.id,
         discussion_id: discussion.id,
         type: type || 'comment',
+        category,
         file_path: file_path ?? position?.new_path,
         line_number: line_number ?? position?.new_line,
         content,
