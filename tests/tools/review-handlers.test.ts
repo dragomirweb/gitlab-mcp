@@ -187,6 +187,13 @@ describe('Review tool handlers', () => {
         session_id: 1,
         content: 'Bug found here',
         type: 'comment',
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 10,
+        },
       })
 
       // Set up discussions mock for the re-review enrichment
@@ -242,6 +249,13 @@ describe('Review tool handlers', () => {
         session_id: 1,
         content: 'Bug found here',
         type: 'comment',
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 10,
+        },
       })
 
       const completeHandler = server.getHandler('complete_review')
@@ -284,6 +298,56 @@ describe('Review tool handlers', () => {
   // add_review_comment
   // -----------------------------------------------------------------------
 
+  describe('add_review_comment position guard', () => {
+    test('refuses a comment with no position instead of posting to the MR conversation', async () => {
+      await server.getHandler('start_review')({ project_id: 'p', mr_iid: 42 })
+      const handler = server.getHandler('add_review_comment')
+
+      await expect(
+        handler({ session_id: 1, content: 'no position', type: 'comment' }),
+      ).rejects.toThrow('requires `position`')
+
+      // Nothing may reach GitLab — a posted note cannot be taken back
+      expect(mockClient.createMergeRequestDiscussion).not.toHaveBeenCalled()
+    })
+
+    test('calls out file_path/line_number as insufficient', async () => {
+      await server.getHandler('start_review')({ project_id: 'p', mr_iid: 42 })
+      const handler = server.getHandler('add_review_comment')
+
+      await expect(
+        handler({
+          session_id: 1,
+          content: 'looks inline but is not',
+          type: 'comment',
+          file_path: 'src/app.ts',
+          line_number: 10,
+        }),
+      ).rejects.toThrow('do not create a diff position')
+    })
+
+    test('accepts a comment carrying a position', async () => {
+      await server.getHandler('start_review')({ project_id: 'p', mr_iid: 42 })
+      const handler = server.getHandler('add_review_comment')
+
+      const result = await handler({
+        session_id: 1,
+        content: 'inline',
+        type: 'comment',
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 10,
+        },
+      })
+
+      expect(JSON.parse(result.content[0].text).success).toBe(true)
+      expect(mockClient.createMergeRequestDiscussion).toHaveBeenCalled()
+    })
+  })
+
   describe('add_review_comment', () => {
     test('creates discussion on GitLab and tracks in DB', async () => {
       // Start a session first
@@ -297,6 +361,13 @@ describe('Review tool handlers', () => {
         type: 'comment',
         file_path: 'src/app.ts',
         line_number: 10,
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 10,
+        },
       })
 
       // Verify GitLab API was called
@@ -337,6 +408,13 @@ describe('Review tool handlers', () => {
         content: 'const x = 1;',
         type: 'suggestion',
         file_path: 'src/app.ts',
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 1,
+        },
       })
 
       expect(capturedBody).toContain('```suggestion:-0+0')
@@ -518,6 +596,13 @@ describe('Review tool handlers', () => {
         session_id: 1,
         content: 'Fix this bug',
         type: 'comment',
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 10,
+        },
       })
 
       const completeHandler = server.getHandler('complete_review')
@@ -547,6 +632,13 @@ describe('Review tool handlers', () => {
         content: 'Fix this bug',
         type: 'comment',
         file_path: 'src/app.ts',
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 10,
+        },
       })
 
       const handler = server.getHandler('get_review_status')
@@ -789,6 +881,13 @@ describe('Review tool handlers', () => {
         type: 'comment',
         file_path: 'src/utils.ts',
         line_number: 15,
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 10,
+        },
       })
 
       await addComment({
@@ -797,6 +896,13 @@ describe('Review tool handlers', () => {
         type: 'suggestion',
         file_path: 'src/utils.ts',
         line_number: 20,
+        position: {
+          base_sha: 'base000',
+          head_sha: 'head111',
+          start_sha: 'start000',
+          new_path: 'src/app.ts',
+          new_line: 10,
+        },
       })
 
       // 3. Check status

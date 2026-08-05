@@ -831,6 +831,45 @@ describe('GitLabClient', () => {
     })
   })
 
+  describe('deleteMergeRequestNote', () => {
+    test('sends DELETE and survives a 204 with an empty body', async () => {
+      const client = createTestClient()
+      let capturedUrl = ''
+      let capturedMethod = ''
+
+      mockFetchWith(async (url: string, init?: RequestInit) => {
+        capturedUrl = url
+        capturedMethod = init?.method || ''
+        // GitLab answers 204 No Content; response.json() would throw here
+        return {
+          ok: true,
+          status: 204,
+          json: () =>
+            Promise.reject(new SyntaxError('Unexpected end of JSON input')),
+          text: () => Promise.resolve(''),
+        } as unknown as Response
+      })
+
+      await client.deleteMergeRequestNote('group/project', 42, 900)
+
+      expect(capturedMethod).toBe('DELETE')
+      expect(capturedUrl).toBe(
+        'https://gitlab.example.com/api/v4/projects/group%2Fproject/merge_requests/42/notes/900',
+      )
+    })
+
+    test('surfaces a 404 for an already-deleted note', async () => {
+      const client = createTestClient()
+      mockFetchWith(async () =>
+        mockResponse({ message: '404 Not found' }, 404, false),
+      )
+
+      await expect(
+        client.deleteMergeRequestNote('p', 42, 900),
+      ).rejects.toBeInstanceOf(GitLabApiError)
+    })
+  })
+
   describe('createMergeRequestDiscussionNote', () => {
     test('sends POST with correct URL and body', async () => {
       const client = createTestClient()

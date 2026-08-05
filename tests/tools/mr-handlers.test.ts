@@ -108,6 +108,7 @@ function resetMockClient() {
         },
       ]),
     ),
+    deleteMergeRequestNote: mock(() => Promise.resolve(undefined)),
     getJobTrace: mock(() =>
       Promise.resolve(
         'setup\nrunning tests\nFAIL src/app.test.ts\nexit code 1',
@@ -194,7 +195,7 @@ describe('MR tool handlers', () => {
     closeDatabase()
   })
 
-  test('registerMergeRequestTools registers all 15 tools', () => {
+  test('registerMergeRequestTools registers all 16 tools', () => {
     const names = server.toolNames()
     expect(names).toContain('get_merge_request')
     expect(names).toContain('get_mr_diff')
@@ -205,13 +206,14 @@ describe('MR tool handlers', () => {
     expect(names).toContain('get_mr_pipelines')
     expect(names).toContain('get_pipeline_jobs')
     expect(names).toContain('get_job_trace')
+    expect(names).toContain('delete_merge_request_note')
     expect(names).toContain('list_merge_requests')
     expect(names).toContain('resolve_merge_request_thread')
     expect(names).toContain('create_merge_request_note')
     expect(names).toContain('create_mr_discussion_reply')
     expect(names).toContain('approve_merge_request')
     expect(names).toContain('unapprove_merge_request')
-    expect(names).toHaveLength(15)
+    expect(names).toHaveLength(16)
   })
 
   // -----------------------------------------------------------------------
@@ -488,6 +490,66 @@ describe('MR tool handlers', () => {
       await expect(handler({ project_id: 'p' })).rejects.toThrow(
         'Either pipeline_id or mr_iid must be provided',
       )
+    })
+  })
+
+  describe('delete_merge_request_note', () => {
+    test('deletes the note and drops the tracked review item', async () => {
+      // A tracked item whose note is about to be retracted
+      const session = getQueries().createSession({
+        mr_iid: 42,
+        project_id: 'p',
+        source_branch: 'feature',
+      })
+      getQueries().createReviewItem({
+        session_id: session.id,
+        gitlab_note_id: 900,
+        type: 'comment',
+        category: 'style',
+        content: 'posted in the wrong place',
+      })
+
+      const handler = server.getHandler('delete_merge_request_note')
+      const result = await handler({
+        project_id: 'p',
+        mr_iid: 42,
+        note_id: 900,
+      })
+
+      const parsed = JSON.parse(result.content[0].text)
+      expect(parsed.success).toBe(true)
+      expect(parsed.removed_review_items).toBe(1)
+      expect(mockClient.deleteMergeRequestNote).toHaveBeenCalledWith(
+        'p',
+        42,
+        900,
+      )
+      // The retracted comment must stop counting toward author patterns
+      expect(getQueries().getReviewItemsBySession(session.id)).toEqual([])
+    })
+
+    test('leaves local state untouched when GitLab rejects the delete', async () => {
+      const session = getQueries().createSession({
+        mr_iid: 42,
+        project_id: 'p',
+        source_branch: 'feature',
+      })
+      getQueries().createReviewItem({
+        session_id: session.id,
+        gitlab_note_id: 901,
+        type: 'comment',
+        content: 'still on the MR',
+      })
+      mockClient.deleteMergeRequestNote = mock(() =>
+        Promise.reject(new Error('GitLab API error (403): Forbidden')),
+      )
+
+      const handler = server.getHandler('delete_merge_request_note')
+      await expect(
+        handler({ project_id: 'p', mr_iid: 42, note_id: 901 }),
+      ).rejects.toThrow('403')
+
+      expect(getQueries().getReviewItemsBySession(session.id)).toHaveLength(1)
     })
   })
 
